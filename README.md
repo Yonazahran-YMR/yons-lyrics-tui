@@ -94,9 +94,8 @@ git clone [https://github.com/Yonazahran-YMR/yons-lyrics-tui.git](https://github
 cd yons-lyrics-tui
 pip install cutlet korean-romanizer pypinyin
 ./install.sh
-
+```
 Make sure `~/.local/bin` is in your `PATH`, then run:
-
 ```bash
 lyrics-tui
 ```
