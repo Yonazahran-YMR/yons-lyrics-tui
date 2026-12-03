@@ -23,7 +23,7 @@ Everything below was captured while paused, so you can see the `FLOW` sweep froz
 2. `normal-flow.png`: `NORMAL` and `FLOW`. The full list is visible, the arrow marks the active line, `(intro)` shows before the first lyric, and the `• • •` row marks an instrumental gap. `L: Latin` is struck through because there's nothing to convert.
 3. `normal-no-flow.png`: `NORMAL` with `FLOW` off (the header only says `[NORMAL]`) and the red accent. The whole active line is highlighted at once instead of sweeping.
 
-**Non-Latin lyrics** (*Grand symphony* by Sayaka Sasaki, Japanese):
+**Non-Latin lyrics**:
 
 <p align="center">
   <img src="screenshots/normal-japanese.png" alt="NORMAL mode showing original Japanese lyrics in yons-lyrics-tui" width="420" />
