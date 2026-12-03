@@ -1,0 +1,722 @@
+#!/usr/bin/env python3
+import curses, json, re, subprocess, threading, time, unicodedata, urllib.parse, urllib.request
+
+try:
+    import cutlet
+    _KTS = cutlet.Cutlet()
+    _KTS.use_foreign_spelling = False
+except Exception:
+    _KTS = None
+
+try:
+    from pypinyin import Style, pinyin
+    _HAS_PINYIN = True
+except Exception:
+    _HAS_PINYIN = False
+
+try:
+    from korean_romanizer.romanizer import Romanizer as _KrRomanizer
+    _HAS_KOREAN = True
+except Exception:
+    _HAS_KOREAN = False
+
+# --- DISPLAY CUSTOMIZATION ---
+PAD_X = 4              # Left & right inner padding inside the frame
+CENTER_LYRICS = False  # For NORMAL mode: True = centered, False = left-aligned
+DISPLAY_MODE = "PIXEL" # "NORMAL" or "PIXEL" (toggle in real time with M)
+FLOW_MODE = True       # Progressive karaoke sweep in PIXEL & NORMAL modes (toggle with F)
+LATIN_MODE = False     # For NORMAL mode: True = force Latin script (JP/KR/ZH), False = original script (toggle with L)
+POINTER = "▸ "         # Active line indicator in NORMAL mode
+
+_KANA_REGEX = re.compile(r"[\u3040-\u30ff]")
+_HANGUL_REGEX = re.compile(r"[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]")
+_HANZI_REGEX = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
+_NON_LATIN_REGEX = re.compile(r"[\u3040-\u30ff\uac00-\ud7af\u1100-\u11ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff]")
+_LATIN_CACHE = {}
+
+def char_width(ch):
+    w = unicodedata.east_asian_width(ch)
+    if w in ("W", "F"):
+        return 2
+    if unicodedata.category(ch).startswith("M"):
+        return 0
+    return 1
+
+def str_width(s):
+    return sum(char_width(c) for c in s)
+
+def clip_width(s, max_w):
+    if max_w <= 0:
+        return ""
+    out = []
+    cur_w = 0
+    for c in s:
+        cw = char_width(c)
+        if cur_w + cw > max_w:
+            break
+        out.append(c)
+        cur_w += cw
+    return "".join(out)
+
+def split_by_width(s, target_w):
+    if target_w <= 0:
+        return "", s
+    left, right = [], []
+    cur_w = 0
+    split_done = False
+    for c in s:
+        cw = char_width(c)
+        if not split_done and cur_w + cw <= target_w:
+            left.append(c)
+            cur_w += cw
+        else:
+            split_done = True
+            right.append(c)
+    return "".join(left), "".join(right)
+
+def strikethrough_text(text):
+    return "".join(ch + "\u0336" for ch in text)
+
+def normalize_european_latin(text):
+    replacements = {
+        "ß": "ss", "ẞ": "SS",
+        "æ": "ae", "Æ": "AE",
+        "ø": "o",  "Ø": "O",
+        "œ": "oe", "Œ": "OE",
+        "đ": "d",  "Đ": "D",
+        "ł": "l",  "Ł": "L",
+    }
+    for src, dst in replacements.items():
+        if src in text:
+            text = text.replace(src, dst)
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+
+def romanize_korean(text):
+    if not _HAS_KOREAN:
+        return text
+    def _rep(match):
+        chunk = match.group(0)
+        try:
+            return _KrRomanizer(chunk).romanize()
+        except Exception:
+            return chunk
+    return re.sub(r"[\uac00-\ud7af]+", _rep, text)
+
+def romanize_chinese(text):
+    if not _HAS_PINYIN:
+        return text
+    def _rep(match):
+        chunk = match.group(0)
+        syllables = pinyin(chunk, style=Style.NORMAL, heteronym=False)
+        return " ".join(item[0] for item in syllables if item and item[0])
+    out = re.sub(r"[\u3400-\u4dbf\u4e00-\u9fff]+", lambda m: f" {_rep(m)} ", text)
+    return re.sub(r"\s+", " ", out).strip()
+
+def to_latin(text):
+    if not text:
+        return text
+    if text in _LATIN_CACHE:
+        return _LATIN_CACHE[text]
+
+    out = text
+    if _HANGUL_REGEX.search(out):
+        out = romanize_korean(out)
+    elif _KANA_REGEX.search(out):
+        if _KTS is not None:
+            out = _KTS.romaji(out)
+    elif _HANZI_REGEX.search(out):
+        if _HAS_PINYIN:
+            out = romanize_chinese(out)
+        elif _KTS is not None:
+            out = _KTS.romaji(out)
+
+    out = re.sub(r"\s+([?!.,:;)\]\}])", r"\1", out)
+    out = re.sub(r"([(\[\{])\s+", r"\1", out)
+    out = out.replace("’", "'").strip()
+    _LATIN_CACHE[text] = out
+    return out
+
+FONT_PIXEL = {
+    "A": ["0110","1001","1111","1001","1001"], "B": ["1110","1001","1110","1001","1110"],
+    "C": ["0111","1000","1000","1000","0111"], "D": ["1110","1001","1001","1001","1110"],
+    "E": ["1111","1000","1110","1000","1111"], "F": ["1111","1000","1110","1000","1000"],
+    "G": ["0111","1000","1011","1001","0111"], "H": ["1001","1001","1111","1001","1001"],
+    "I": ["111","010","010","010","111"],       "J": ["0011","0001","0001","1001","0110"],
+    "K": ["1001","1010","1100","1010","1001"], "L": ["1000","1000","1000","1000","1111"],
+    "M": ["10001","11011","10101","10001","10001"], "N": ["1001","1101","1011","1001","1001"],
+    "O": ["0110","1001","1001","1001","0110"], "P": ["1110","1001","1110","1000","1000"],
+    "Q": ["0110","1001","1001","1011","0111"], "R": ["1110","1001","1110","1010","1001"],
+    "S": ["0111","1000","0110","0001","1110"], "T": ["11111","00100","00100","00100","00100"],
+    "U": ["1001","1001","1001","1001","0110"], "V": ["1001","1001","1001","0110","0110"],
+    "W": ["10001","10001","10101","11011","10001"], "X": ["1001","0110","0110","0110","1001"],
+    "Y": ["1001","1001","0110","0100","0100"], "Z": ["1111","0001","0110","1000","1111"],
+    "0": ["0110","1011","1101","1001","0110"], "1": ["010","110","010","010","111"],
+    "2": ["1110","0001","0110","1000","1111"], "3": ["1110","0001","0110","0001","1110"],
+    "4": ["1001","1001","1111","0001","0001"], "5": ["1111","1000","1110","0001","1110"],
+    "6": ["0111","1000","1110","1001","0110"], "7": ["1111","0001","0010","0100","0100"],
+    "8": ["0110","1001","0110","1001","0110"], "9": ["0110","1001","0111","0001","1110"],
+    "\x27": ["01","01","00","00","00"], "-": ["000","000","111","000","000"],
+    "!": ["010","010","010","000","010"], "?": ["1110","0001","0110","0000","0100"],
+    ".": ["00","00","00","00","01"], ",": ["00","00","00","01","10"],
+    ":": ["00","01","00","01","00"], "/": ["0001","0010","0100","1000","0000"],
+    "(": ["001","010","010","010","001"], ")": ["100","010","010","010","100"],
+    "[": ["011","010","010","010","011"], "]": ["110","010","010","010","110"],
+    "•": ["000","000","010","000","000"], " ": ["000","000","000","000","000"]
+}
+
+STATE_LOCK = threading.Lock()
+SHARED_META = {"status": "Stopped", "artist": "", "title": "", "pos": 0.0, "len": 0.0, "updated": 0.0}
+
+def mpris_watcher():
+    while True:
+        try:
+            proc = subprocess.Popen(
+                ["playerctl", "-a", "-F", "metadata", "--format", "{{status}}\t{{artist}}\t{{title}}\t{{position}}\t{{mpris:length}}"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1
+            )
+            for line in proc.stdout:
+                parts = line.rstrip("\n").split("\t")
+                if len(parts) < 5:
+                    continue
+                status, artist, title, pos, length = parts
+                title = title.strip()
+                artist = artist.strip()
+                pos_s = int(pos) / 1_000_000 if pos.isdigit() else 0.0
+                len_s = int(length) / 1_000_000 if length.isdigit() else 0.0
+                with STATE_LOCK:
+                    if status == "Playing":
+                        if title:
+                            SHARED_META["artist"] = artist
+                            SHARED_META["title"] = title
+                        SHARED_META["status"] = "Playing"
+                        SHARED_META["pos"] = pos_s
+                        if len_s > 0:
+                            SHARED_META["len"] = len_s
+                        SHARED_META["updated"] = time.time()
+                    elif status == "Paused" and title == SHARED_META["title"]:
+                        SHARED_META["status"] = "Paused"
+                        SHARED_META["pos"] = pos_s
+                        SHARED_META["updated"] = time.time()
+                    elif status == "Stopped" and title == SHARED_META["title"]:
+                        SHARED_META["status"] = "Stopped"
+                        SHARED_META["updated"] = time.time()
+            proc.wait()
+        except Exception:
+            pass
+        time.sleep(1.0)
+
+def poll_live_position():
+    try:
+        out = subprocess.check_output(
+            ["playerctl", "-a", "metadata", "--format", "{{status}}\t{{position}}"],
+            stderr=subprocess.DEVNULL, timeout=0.4
+        ).decode("utf-8", errors="ignore")
+        for row in out.splitlines():
+            parts = row.split("\t")
+            if len(parts) == 2 and parts[0] == "Playing" and parts[1].isdigit():
+                val = int(parts[1]) / 1_000_000
+                if val > 0.05:
+                    return val
+    except Exception:
+        pass
+    return None
+
+def browser_alive():
+    try:
+        out = subprocess.check_output(["pgrep", "-f", "firefox|chromium|brave|opera|zen"], stderr=subprocess.DEVNULL)
+        return bool(out.strip())
+    except Exception:
+        return False
+
+def render_pixel_lines(text, max_width):
+    text = normalize_european_latin(to_latin(text))
+    clean = "".join(c if c in FONT_PIXEL else " " for c in text.upper()).strip()
+    if not clean:
+        clean = "• • •"
+    words = clean.split()
+    wrapped = []
+    cur = ""
+    for w_tok in words:
+        cand = f"{cur} {w_tok}".strip()
+        est_w = sum(len(FONT_PIXEL.get(ch, FONT_PIXEL[" "])[0]) + 1 for ch in cand)
+        if est_w <= max_width or not cur:
+            cur = cand
+        else:
+            wrapped.append(cur)
+            cur = w_tok
+    if cur:
+        wrapped.append(cur)
+    rendered_blocks = []
+    for line in wrapped:
+        grid = [[] for _ in range(6)]
+        for idx_c, ch in enumerate(line):
+            glyph = FONT_PIXEL.get(ch, FONT_PIXEL[" "])
+            gw = len(glyph[0])
+            for r in range(5):
+                grid[r].extend([int(b) for b in glyph[r]])
+                if idx_c < len(line) - 1:
+                    grid[r].append(0)
+            grid[5].extend([0] * (gw + (1 if idx_c < len(line) - 1 else 0)))
+        half_rows = []
+        for r in range(0, 6, 2):
+            row_chars = []
+            for top, bot in zip(grid[r], grid[r+1]):
+                if top and bot:
+                    row_chars.append("█")
+                elif top:
+                    row_chars.append("▀")
+                elif bot:
+                    row_chars.append("▄")
+                else:
+                    row_chars.append(" ")
+            half_rows.append("".join(row_chars))
+        rendered_blocks.append((line, half_rows))
+    return rendered_blocks
+
+def compute_karaoke_progress(text, eff_pos, line_start, line_end, word_timings=None):
+    if word_timings and len(word_timings) > 1:
+        total_chars = max(1, len(text))
+        for i in range(len(word_timings) - 1, -1, -1):
+            wt, char_pos = word_timings[i]
+            if eff_pos >= wt:
+                next_wt = word_timings[i + 1][0] if i + 1 < len(word_timings) else line_end
+                next_pos = word_timings[i + 1][1] if i + 1 < len(word_timings) else total_chars
+                seg_dur = max(0.08, next_wt - wt)
+                frac = min(1.0, max(0.0, (eff_pos - wt) / seg_dur))
+                return min(1.0, (char_pos + frac * (next_pos - char_pos)) / total_chars)
+        return 0.0
+
+    is_cjk = bool(_NON_LATIN_REGEX.search(text))
+    basis = text.strip() if is_cjk else normalize_european_latin(to_latin(text)).strip()
+    total_chars = max(1, len(basis))
+    raw_span = max(0.35, line_end - line_start)
+    elapsed = max(0.0, eff_pos - line_start)
+
+    tokens = re.findall(r"\S+\s*", basis)
+    if not tokens:
+        return 1.0
+
+    segments = []
+    total_weight = 0.0
+    char_cursor = 0
+    for tok in tokens:
+        stripped = tok.strip()
+        if is_cjk:
+            cjk_count = len(_NON_LATIN_REGEX.findall(stripped))
+            latin_syl = len(re.findall(r"[aeiouyAEIOUY]+|[0-9]+", stripped))
+            tok_syl = max(1, cjk_count + latin_syl)
+        else:
+            tok_syl = max(1, len(re.findall(r"[aeiouyAEIOUY]+|[0-9]+", stripped)))
+        speak_w = float(tok_syl)
+        char_end = char_cursor + len(tok)
+        segments.append((speak_w, char_cursor, char_end))
+        total_weight += speak_w
+
+        pause_w = 0.0
+        if any(p in stripped for p in (".", "!", "?", "—", "–", "。", "！", "？")):
+            pause_w = 2.4
+        elif any(p in stripped for p in (",", ";", ":", "、", "，")):
+            pause_w = 1.6
+        elif stripped.endswith((")", "）")):
+            pause_w = 1.1
+        if pause_w > 0.0:
+            segments.append((pause_w, char_end, char_end))
+            total_weight += pause_w
+        char_cursor = char_end
+
+    est_vocal_dur = min(raw_span * 0.92, max(0.45, total_weight * 0.25))
+    if elapsed >= est_vocal_dur:
+        return 1.0
+
+    target_w = (elapsed / est_vocal_dur) * total_weight
+    acc_w = 0.0
+    for seg_w, c_start, c_end in segments:
+        if acc_w + seg_w >= target_w:
+            local_t = (target_w - acc_w) / max(0.001, seg_w)
+            cur_char = c_start + local_t * (c_end - c_start)
+            return min(1.0, cur_char / total_chars)
+        acc_w += seg_w
+    return 1.0
+
+def clean_title(raw_artist, raw_title):
+    title = re.sub(r"\(.*?\)|\[.*?\]|【.*?】", "", raw_title)
+    title = re.sub(r"(?i)\b(official|music|video|audio|lyric|lyrics|mv|hd|4k|live|ver\.?|version|visualizer)\b", "", title)
+    title = re.sub(r"\s+", " ", title).strip(" -–—|")
+    artist = re.sub(r"(?i)\s*-\s*topic$", "", raw_artist).strip()
+    for sep in (" - ", " – ", " — "):
+        if sep in title:
+            parts = title.split(sep, 1)
+            artist, title = parts[0].strip(), parts[1].strip()
+            break
+    artist = re.split(r"(?i)\s*(?:ft\.?|feat\.?|&|x|,)\s*", artist)[0].strip()
+    return artist, title
+
+def parse_lrc(synced):
+    lines = []
+    for row in synced.splitlines():
+        m = re.match(r"\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)", row)
+        if m:
+            t = int(m.group(1)) * 60 + float(m.group(2))
+            body = m.group(3).strip()
+            word_timings = []
+            if "<" in body and ">" in body:
+                cursor_txt = ""
+                last_pos = 0
+                for wm in re.finditer(r"<(\d+):(\d+(?:\.\d+)?)>", body):
+                    chunk = body[last_pos:wm.start()]
+                    cursor_txt += chunk
+                    wt = int(wm.group(1)) * 60 + float(wm.group(2))
+                    word_timings.append((wt, len(cursor_txt)))
+                    last_pos = wm.end()
+                cursor_txt += body[last_pos:]
+                body = cursor_txt.strip()
+            lines.append((t, body or "• • •", word_timings))
+    return lines
+
+def fetch_lyrics(raw_artist, raw_title, target_len=0.0):
+    artist, title = clean_title(raw_artist, raw_title)
+    headers = {"User-Agent": "lyrics-tui/1.0"}
+    candidates = []
+    if artist and title:
+        q_exact = urllib.parse.urlencode({"artist_name": artist, "track_name": title})
+        candidates.append("https://lrclib.net/api/get?" + q_exact)
+        candidates.append("https://lrclib.net/api/search?" + q_exact)
+    if title:
+        q_broad = urllib.parse.urlencode({"q": f"{artist} {title}".strip()})
+        candidates.append("https://lrclib.net/api/search?" + q_broad)
+
+    best_synced = None
+    best_score = 9999.0
+    plain_fallback = None
+    title_low = title.lower()
+
+    for url in candidates:
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=5) as r:
+                res = json.loads(r.read().decode("utf-8"))
+                items = res if isinstance(res, list) else ([res] if isinstance(res, dict) else [])
+                for item in items:
+                    synced = item.get("syncedLyrics") or ""
+                    if synced:
+                        lines = parse_lrc(synced)
+                        if lines:
+                            dur = float(item.get("duration") or 0)
+                            item_track = (item.get("trackName") or "").lower()
+                            dur_diff = abs(dur - target_len) if (target_len > 10 and dur > 10) else 5.0
+                            penalty = 0.0
+                            if title_low and title_low not in item_track:
+                                penalty += 50.0
+                            if any(tag in item_track for tag in ("remix", "cover", "instrumental", "karaoke", "tv size")) and not any(tag in title_low for tag in ("remix", "cover", "instrumental", "karaoke", "tv size")):
+                                penalty += 100.0
+                            score = dur_diff + penalty
+                            if best_synced is None or score < best_score:
+                                best_synced = lines
+                                best_score = score
+                    if not plain_fallback:
+                        plain = item.get("plainLyrics") or ""
+                        if plain:
+                            p_lines = [(0.0, ln.strip(), []) for ln in plain.splitlines() if ln.strip()]
+                            if p_lines:
+                                plain_fallback = p_lines
+        except Exception:
+            continue
+
+    if best_synced:
+        return True, best_synced, title, artist
+    if plain_fallback:
+        return False, plain_fallback, title, artist
+    return False, [], title, artist
+
+def draw_top_hints(stdscr, w, is_normal_mode, has_non_latin):
+    latin_label = "L: Latin" if has_non_latin else strikethrough_text("L: Latin")
+    if is_normal_mode:
+        hint = f" [M: Mode | F: Flow | C: Color | {latin_label} | ←/→: Sync | R: Reload | Q: Quit] "
+    else:
+        hint = " [M: Mode | F: Flow | C: Color | ←/→: Sync | R: Reload | Q: Quit] "
+
+    if w > str_width(hint) + 14:
+        stdscr.addstr(0, w - str_width(hint) - 3, hint, curses.color_pair(3))
+
+def draw_normal_flow_line(stdscr, y, x, line_str, fill_target_w, accent_pair, unfilled_pair):
+    filled_part, unfilled_part = split_by_width(line_str, fill_target_w)
+    cur_x = x
+    if filled_part:
+        stdscr.addstr(y, cur_x, filled_part, curses.color_pair(accent_pair) | curses.A_BOLD)
+        cur_x += str_width(filled_part)
+    if unfilled_part:
+        stdscr.addstr(y, cur_x, unfilled_part, curses.color_pair(unfilled_pair))
+
+def main(stdscr):
+    global CENTER_LYRICS, DISPLAY_MODE, FLOW_MODE, LATIN_MODE
+    threading.Thread(target=mpris_watcher, daemon=True).start()
+    curses.curs_set(0)
+    curses.start_color()
+    curses.use_default_colors()
+    curses.init_pair(1, 75, -1)                  # Pastel Blue
+    curses.init_pair(2, curses.COLOR_WHITE, -1)  # Monochrome White
+    curses.init_pair(3, 8, -1)                   # Monochrome Dim Gray
+    curses.init_pair(4, 141, -1)                 # Pastel Purple
+    curses.init_pair(5, 203, -1)                 # Coral Red
+    stdscr.nodelay(True)
+
+    last_track = ""
+    is_synced = False
+    has_non_latin = False
+    lyrics = []
+    song_title = ""
+    song_artist = ""
+    virtual_pos = 0.0
+    manual_offset = 0.0
+    last_tick = time.time()
+    last_live_poll = 0.0
+    last_flow_idx = -1
+    last_flow_prog = 0.0
+    theme_colors = [2, 1, 4, 5]
+    theme_idx = 1
+    last_browser_check = 0.0
+    is_browser_running = True
+
+    while True:
+        ch = stdscr.getch()
+        if ch in (ord("q"), 3):
+            break
+        elif ch == ord("r"):
+            last_track = ""
+            manual_offset = 0.0
+            last_flow_idx = -1
+            last_flow_prog = 0.0
+        elif ch == ord("x"):
+            with STATE_LOCK:
+                SHARED_META["title"] = ""
+                SHARED_META["status"] = "Stopped"
+            last_track = ""
+        elif ch == ord("m"):
+            DISPLAY_MODE = "NORMAL" if DISPLAY_MODE == "PIXEL" else "PIXEL"
+        elif ch == ord("f"):
+            FLOW_MODE = not FLOW_MODE
+        elif ch == ord("l") and DISPLAY_MODE == "NORMAL" and has_non_latin:
+            LATIN_MODE = not LATIN_MODE
+        elif ch == ord("c"):
+            theme_idx = (theme_idx + 1) % len(theme_colors)
+        elif ch == ord("a"):
+            CENTER_LYRICS = not CENTER_LYRICS
+
+        now = time.time()
+        dt = now - last_tick
+        last_tick = now
+
+        if now - last_browser_check > 3.0:
+            is_browser_running = browser_alive()
+            last_browser_check = now
+
+        with STATE_LOCK:
+            meta = dict(SHARED_META)
+
+        has_active = bool(meta["title"]) and (is_browser_running or meta["status"] in ("Playing", "Paused"))
+
+        stdscr.erase()
+        h, w = stdscr.getmaxyx()
+        if h < 10 or w < 30:
+            time.sleep(0.2)
+            continue
+
+        stdscr.attron(curses.color_pair(3))
+        stdscr.border()
+        stdscr.addstr(0, 3, " LYRICS "[:w - 6])
+        stdscr.attroff(curses.color_pair(3))
+        draw_top_hints(stdscr, w, DISPLAY_MODE == "NORMAL", has_non_latin)
+
+        if not has_active:
+            msg = "No active playback"
+            stdscr.addstr(h // 2, max(2, (w - len(msg)) // 2), msg, curses.color_pair(3))
+            stdscr.refresh()
+            time.sleep(0.2)
+            continue
+
+        track_id = meta["artist"] + "||" + meta["title"]
+        if track_id != last_track:
+            last_track = track_id
+            manual_offset = 0.0
+            last_flow_idx = -1
+            last_flow_prog = 0.0
+            live_p = poll_live_position()
+            virtual_pos = live_p if live_p else (meta["pos"] if meta["pos"] > 0.5 else 0.0)
+            msg = "Fetching lyrics..."
+            stdscr.addstr(h // 2, max(2, (w - len(msg)) // 2), msg, curses.color_pair(3))
+            stdscr.refresh()
+            is_synced, lyrics, song_title, song_artist = fetch_lyrics(meta["artist"], meta["title"], meta["len"])
+            has_non_latin = any(_NON_LATIN_REGEX.search(ln[1]) for ln in lyrics)
+            last_tick = time.time()
+            dt = 0.0
+
+        if meta["status"] == "Playing" or (meta["status"] == "Stopped" and is_browser_running):
+            if now - last_live_poll > 1.0:
+                last_live_poll = now
+                live_p = poll_live_position()
+                if live_p is not None and abs(live_p - virtual_pos) > 0.8:
+                    virtual_pos = live_p
+                else:
+                    virtual_pos += dt
+            else:
+                virtual_pos += dt
+
+        if ch == curses.KEY_RIGHT:
+            manual_offset += 0.5
+        elif ch == curses.KEY_LEFT:
+            manual_offset -= 0.5
+
+        accent_pair = theme_colors[theme_idx]
+        unfilled_pair = 3 if accent_pair == 2 else 2
+        eff_pos = max(0.0, virtual_pos + manual_offset)
+        mins, secs = divmod(int(eff_pos), 60)
+        mode_tag = "PAUSE" if meta["status"] == "Paused" else ("SYNC" if is_synced else "TEXT")
+        off_tag = f" {manual_offset:+.1f}s" if abs(manual_offset) > 0.05 else ""
+        badge = f"[{mins:02d}:{secs:02d} • {mode_tag}{off_tag}]"
+        mode_badge = f"[{DISPLAY_MODE} • FLOW]" if FLOW_MODE else f"[{DISPLAY_MODE}]"
+
+        avail_w = w - (PAD_X * 2)
+        title_max = max(10, avail_w - len(mode_badge) - 2)
+        artist_max = max(10, avail_w - len(badge) - 2)
+
+        stdscr.addstr(2, PAD_X, clip_width(song_title, title_max), curses.color_pair(2) | curses.A_BOLD)
+        if w - PAD_X - len(mode_badge) > PAD_X:
+            stdscr.addstr(2, w - PAD_X - len(mode_badge), mode_badge, curses.color_pair(3))
+
+        if song_artist:
+            stdscr.addstr(3, PAD_X, clip_width(song_artist, artist_max), curses.color_pair(3))
+        if w - PAD_X - len(badge) > PAD_X:
+            stdscr.addstr(3, w - PAD_X - len(badge), badge, curses.color_pair(accent_pair))
+
+        stdscr.hline(4, PAD_X, curses.ACS_HLINE, avail_w, curses.color_pair(3))
+
+        start_y = 6
+        next_y = h - 2
+        has_next_footer = bool(is_synced and lyrics and (0 <= (next_y - start_y)))
+        max_pixel_y = (next_y - 2) if has_next_footer else (h - 2)
+        body_h = max(0, max_pixel_y - start_y + 1)
+
+        if not lyrics:
+            msg = "Lyrics not found"
+            stdscr.addstr(start_y + max(0, (h - start_y - 2) // 2), max(2, (w - len(msg)) // 2), msg, curses.color_pair(3))
+        elif body_h > 0:
+            idx = -1
+            if is_synced:
+                for i, (t, _, _) in enumerate(lyrics):
+                    if eff_pos >= t:
+                        idx = i
+                    else:
+                        break
+            else:
+                idx = 0
+
+            is_flow = (FLOW_MODE and idx >= 0 and is_synced)
+            prog = 0.0
+            if is_flow:
+                active_raw = lyrics[idx][1]
+                line_start = lyrics[idx][0]
+                line_end = lyrics[idx + 1][0] if idx + 1 < len(lyrics) else (line_start + 4.0)
+                w_timings = lyrics[idx][2]
+                raw_prog = compute_karaoke_progress(active_raw, eff_pos, line_start, line_end, w_timings)
+                if idx == last_flow_idx and meta["status"] == "Playing":
+                    prog = max(last_flow_prog, raw_prog)
+                else:
+                    prog = raw_prog
+                last_flow_idx = idx
+                last_flow_prog = prog
+            else:
+                last_flow_idx = idx
+                last_flow_prog = 0.0
+
+            if DISPLAY_MODE == "PIXEL":
+                if idx == -1:
+                    rem = max(0, int(lyrics[0][0] - eff_pos))
+                    active_txt = "• • •"
+                else:
+                    active_txt = lyrics[idx][1]
+                blocks = render_pixel_lines(active_txt, avail_w)
+
+                # Always keep 4-row spacing (2 half-rows + 2 blank rows) so blocks never feel cramped
+                step_y = 4
+                fitting_blocks = max(1, (body_h + 2) // step_y)
+                vis_blocks = blocks[:fitting_blocks]
+                total_h = len(vis_blocks) * step_y - 2
+                y_cursor = start_y + max(0, (body_h - total_h) // 2)
+
+                if is_flow:
+                    total_cols = sum(len(hr[0]) for _, hr in blocks)
+                    filled_cols = int(prog * total_cols)
+                    cols_seen = 0
+
+                for _, half_rows in blocks:
+                    row_w = len(half_rows[0])
+                    if y_cursor + 1 > max_pixel_y:
+                        if is_flow:
+                            cols_seen += row_w
+                        continue
+                    x_start = max(PAD_X, (w - row_w) // 2)
+                    for r_off, r_str in enumerate(half_rows):
+                        vis_str = clip_width(r_str, avail_w)
+                        if is_flow:
+                            local_fill = max(0, min(len(vis_str), filled_cols - cols_seen))
+                            if local_fill > 0:
+                                stdscr.addstr(y_cursor + r_off, x_start, vis_str[:local_fill], curses.color_pair(accent_pair) | curses.A_BOLD)
+                            if local_fill < len(vis_str):
+                                stdscr.addstr(y_cursor + r_off, x_start + local_fill, vis_str[local_fill:], curses.color_pair(unfilled_pair))
+                        else:
+                            c_pair = 3 if idx == -1 else accent_pair
+                            stdscr.addstr(y_cursor + r_off, x_start, vis_str, curses.color_pair(c_pair) | curses.A_BOLD)
+                    if is_flow:
+                        cols_seen += row_w
+                    y_cursor += step_y
+
+                if is_synced and idx + 1 < len(lyrics) and next_y > start_y + 1:
+                    prefix = f"intro ({rem}s) • next: " if idx == -1 else "next: "
+                    next_txt = normalize_european_latin(to_latin(lyrics[idx + 1][1]))
+                    next_preview = clip_width(f"{prefix}{next_txt}", avail_w)
+                    nx = max(PAD_X, (w - str_width(next_preview)) // 2)
+                    stdscr.addstr(next_y, nx, next_preview, curses.color_pair(3))
+            else:
+                norm_h = max(1, h - start_y - 2)
+                ptr_w = str_width(POINTER)
+                if is_synced:
+                    mid = norm_h // 2
+                    for row_i in range(norm_h):
+                        l_idx = idx - mid + row_i
+                        if l_idx == -1:
+                            intro_str = clip_width(f"{POINTER}• • • (intro)", avail_w)
+                            x = max(PAD_X, (w - str_width(intro_str)) // 2) if CENTER_LYRICS else PAD_X
+                            stdscr.addstr(start_y + row_i, x, intro_str, curses.color_pair(accent_pair))
+                        elif 0 <= l_idx < len(lyrics):
+                            disp_line = to_latin(lyrics[l_idx][1]) if (LATIN_MODE and has_non_latin) else lyrics[l_idx][1]
+                            raw_txt = clip_width(disp_line, avail_w - ptr_w)
+                            raw_w = str_width(raw_txt)
+                            if l_idx == idx:
+                                line_str = f"{POINTER}{raw_txt}"
+                                line_w = ptr_w + raw_w
+                                x = max(PAD_X, (w - line_w) // 2) if CENTER_LYRICS else PAD_X
+                                if is_flow:
+                                    fill_target_w = ptr_w + int(prog * raw_w)
+                                    draw_normal_flow_line(stdscr, start_y + row_i, x, line_str, fill_target_w, accent_pair, unfilled_pair)
+                                else:
+                                    stdscr.addstr(start_y + row_i, x, line_str, curses.color_pair(accent_pair) | curses.A_BOLD)
+                            else:
+                                x = max(PAD_X, (w - raw_w) // 2) if CENTER_LYRICS else (PAD_X + ptr_w)
+                                color = curses.color_pair(3) if l_idx < idx else curses.color_pair(2)
+                                stdscr.addstr(start_y + row_i, x, raw_txt, color)
+                else:
+                    for row_i in range(min(norm_h, len(lyrics))):
+                        disp_line = to_latin(lyrics[row_i][1]) if (LATIN_MODE and has_non_latin) else lyrics[row_i][1]
+                        raw_txt = clip_width(disp_line, avail_w)
+                        x = max(PAD_X, (w - str_width(raw_txt)) // 2) if CENTER_LYRICS else PAD_X
+                        stdscr.addstr(start_y + row_i, x, raw_txt, curses.color_pair(2))
+
+        stdscr.refresh()
+        time.sleep(0.05)
+
+if __name__ == "__main__":
+    try:
+        curses.wrapper(main)
+    except KeyboardInterrupt:
+        pass
