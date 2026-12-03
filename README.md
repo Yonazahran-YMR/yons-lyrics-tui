@@ -8,7 +8,7 @@ Command name: `lyrics-tui`
 
 Everything below was captured while paused, so you can see the `FLOW` sweep frozen mid line. Images live in `screenshots/`.
 
-**Lyrics that are already in Latin script** (*I Really Want to Stay at Your House* by Rosa Walton):
+**Lyrics that are already in Latin script**:
 
 <p align="center">
   <img src="screenshots/pixel-mode.png" alt="PIXEL mode with FLOW sweep in yons-lyrics-tui" width="420" />
