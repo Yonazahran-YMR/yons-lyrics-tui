@@ -1,6 +1,6 @@
 > **Developer notes:** This project is still a work in progress and is not perfect. There is plenty of room for future improvements, and some features may behave differently or fail to work on certain Linux distributions (for example, romanization or translation features may not work out of the box on Fedora depending on available packages and environment setup).
 >
-> For the smoothest experience, it is recommended to run this on **Arch Linux** (or an Arch-based distro) with a Wayland compositor such as **Hyprland**, `playerctl`, and `procps-ng` (`pgrep`) available, plus optional romanization packages installed if you want non-Latin lyrics converted to Latin text. Even so, the core TUI is designed to be plug-and-play out of the box without complicated extra setup.
+> For the smoothest experience, it is recommended to run this on **Arch Linux** (or an Arch-based distro) with a Wayland compositor such as **Hyprland**, `playerctl`, `procps-ng` (`pgrep`), and the romanization packages installed as covered in the Installation section. Even so, the core TUI is designed to be plug-and-play without complicated extra setup.
 
 # yons-lyrics-tui
 
@@ -115,4 +115,4 @@ lyrics-tui
 ## Customizing Colors
 
 * **Quick switch**: Press `C` inside `lyrics-tui` to cycle through the available accent colors on the fly. The screenshots above show a few of them (purple, red, blue).
-* **Permanent color edits**: Open `lyrics-tui` in your editor and update the color definitions/palette used by the accent and highlight styles. If you run `./install.sh` again later, it copies `lyrics-tui` to `~/.local/bin/lyrics-tui`, so keep your changes in the repository copy before reinstalling. (Layout and UI structure customization are up to you.)
+* **Permanent color edits**: Open `lyrics-tui` in your editor and update the color definitions/palette used by the accent and highlight styles. If you run `./install.sh` again later, it copies `lyrics-tui` to `~/.local/bin/lyrics-tui`, so keep your changes in the repository copy before reinstalling or just ask AI how to. (Layout and UI structure customization are up to you.)
