@@ -8,6 +8,17 @@ A terminal lyrics display built with Python and `curses`, featuring a block pixe
 
 Command name: `lyrics-tui`
 
+## Compatibility and Lyrics Fetching
+
+`lyrics-tui` works with media sources exposed through MPRIS (`playerctl`) and active browser sessions (detected via `pgrep`), including:
+
+- YouTube (via browser)
+- YouTube Music (via browser or desktop client)
+- Spotify (desktop client or web player)
+- Local media players (such as local music players exposing MPRIS metadata)
+
+Synced lyrics are fetched from LRCLIB (`lrclib.net`) as long as the track is available in its lyrics database/library.
+
 ## Screenshots
 
 **Lyrics that are already in Latin script**:
@@ -76,11 +87,13 @@ Optional romanization packages (install only what you need):
 
 ## Installation
 
+Clone the repository, install the core dependencies and romanization packages, and run the installer script:
+
 ```bash
-git clone https://github.com/Yonazahran-YMR/yons-lyrics-tui.git
+git clone [https://github.com/Yonazahran-YMR/yons-lyrics-tui.git](https://github.com/Yonazahran-YMR/yons-lyrics-tui.git)
 cd yons-lyrics-tui
+pip install cutlet korean-romanizer pypinyin
 ./install.sh
-```
 
 Make sure `~/.local/bin` is in your `PATH`, then run:
 
