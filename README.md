@@ -79,7 +79,7 @@ Romanization output comes straight from the optional libraries, so a few reading
 2. **`playerctl`** for MPRIS media player status and position
 3. **`pgrep`** (`procps-ng` / `procps`) for browser session detection
 
-Optional romanization packages (install only what you need):
+Optional romanization packages:
 
 1. `cutlet` (Japanese to romaji)
 2. `korean-romanizer` (Korean to Latin)
