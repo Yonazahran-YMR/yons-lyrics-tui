@@ -1,4 +1,4 @@
-> **Warning:** This project is still a work in progress and is not perfect. There is plenty of room for future improvements, and some features may behave differently or fail to work on certain Linux distributions (for example, romanization or translation features may not work out of the box on Fedora depending on available packages and environment setup).
+> **Developer note:** This project is still a work in progress and is not perfect. There is plenty of room for future improvements, and some features may behave differently or fail to work on certain Linux distributions (for example, romanization or translation features may not work out of the box on Fedora depending on available packages and environment setup).
 
 # yons-lyrics-tui
 
