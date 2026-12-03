@@ -1,4 +1,6 @@
-> **Developer note:** This project is still a work in progress and is not perfect. There is plenty of room for future improvements, and some features may behave differently or fail to work on certain Linux distributions (for example, romanization or translation features may not work out of the box on Fedora depending on available packages and environment setup).
+> **Developer notes:** This project is still a work in progress and is not perfect. There is plenty of room for future improvements, and some features may behave differently or fail to work on certain Linux distributions (for example, romanization or translation features may not work out of the box on Fedora depending on available packages and environment setup).
+>
+> For the smoothest experience, it is recommended to run this on **Arch Linux** (or an Arch-based distro) with a Wayland compositor such as **Hyprland**, `playerctl`, and `procps-ng` (`pgrep`) available, plus optional romanization packages installed if you want non-Latin lyrics converted to Latin text. Even so, the core TUI is designed to be plug-and-play out of the box without complicated extra setup.
 
 # yons-lyrics-tui
 
