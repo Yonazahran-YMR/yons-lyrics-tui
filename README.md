@@ -90,7 +90,7 @@ Optional romanization packages:
 Clone the repository, install the core dependencies and romanization packages, and run the installer script:
 
 ```bash
-git clone [https://github.com/Yonazahran-YMR/yons-lyrics-tui.git](https://github.com/Yonazahran-YMR/yons-lyrics-tui.git)
+git clone https://github.com/Yonazahran-YMR/yons-lyrics-tui.git
 cd yons-lyrics-tui
 pip install cutlet korean-romanizer pypinyin
 ./install.sh
