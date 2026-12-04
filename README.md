@@ -90,10 +90,17 @@ Optional romanization packages:
 Clone the repository, install the core dependencies and romanization packages, and run the installer script:
 
 ```bash
+# 1. Install system requirements
+sudo pacman -S python playerctl procps-ng python-pip
+
+# 2. Clone and install the TUI
 git clone https://github.com/Yonazahran-YMR/yons-lyrics-tui.git
 cd yons-lyrics-tui
-pip install cutlet korean-romanizer pypinyin
 ./install.sh
+
+# 3. Install the optional romanization libraries (including unidic-lite for cutlet)
+pip install --user --break-system-packages cutlet unidic-lite korean-romanizer pypinyin
+
 ```
 Make sure `~/.local/bin` is in your `PATH`, then run:
 ```bash
